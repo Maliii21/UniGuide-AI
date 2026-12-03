@@ -52,38 +52,219 @@ UniGuide-AI addresses this problem by retrieving relevant evidence from official
 - Provide an accessible web-based chatbot.
 - Evaluate the effectiveness of RAG compared with standalone LLM generation.
 
-## 3. System Architecture
+## System Architecture
+
+UniGuide-AIU follows a modular Retrieval-Augmented Generation (RAG) architecture consisting of three main pipelines:
+
+- **Offline Pipeline:** Knowledge base preparation and embedding generation.
+- **Online Retrieval Pipeline:** Query processing, hybrid retrieval, reranking, and relevance filtering.
+- **Answer Generation Pipeline:** LLM integration, grounded answer generation, and citation validation.
+
+### Architecture Diagram
 
 ```mermaid
 flowchart TD
-    A[User Question] --> B[Language Detection]
-    B --> C{Arabic or Mixed Language?}
-    C -->|Yes| D[Gemini Query Translation]
-    C -->|No| E[Original English Query]
-    D --> F[Retrieval Query]
-    E --> F
-    F --> G[Semantic Search - FAISS]
-    F --> H[Keyword Search - BM25]
-    G --> I[Reciprocal Rank Fusion]
-    H --> I
-    I --> J[Cross-Encoder Reranking]
-    J --> K[Relevance Filtering]
-    K --> L{Relevant Evidence?}
-    L -->|No| M[Insufficient Context]
-    L -->|Yes| N[Retrieved Context and Original Question]
-    N --> O[Gemini Answer Generation]
-    O --> P{Sufficient Evidence?}
-    P -->|No| M
-    P -->|Yes| Q[Citation Validation]
-    Q --> R{Valid Citations?}
-    R -->|Yes| S[Grounded Answer and Sources]
-    R -->|No| T[Citation Error]
-    M --> U[Streamlit Interface]
-    S --> U
-    T --> U
+
+    subgraph OFFLINE["1. Offline Knowledge Base Preparation"]
+        A["University Knowledge Base<br/>26 PDFs - 121 Pages"]
+        B["Document Loading and Preprocessing<br/>PyMuPDF - Cleaning - Metadata"]
+        C["Document Chunking<br/>202 Overlapping Chunks"]
+        D["Embedding Generation<br/>Multilingual E5-base"]
+        E[("FAISS Vector Store<br/>202 x 768 Embeddings")]
+        F[("Chunk Texts and Metadata")]
+
+        A --> B --> C --> D --> E
+        C --> F
+    end
+
+    subgraph RETRIEVAL["2. Online Retrieval Pipeline"]
+        U["User - Streamlit Interface"]
+        Q["RAG Pipeline Controller"]
+        L{"Arabic Query?"}
+        T["Query Translation<br/>Google Gemini API"]
+        P["Processed Retrieval Query"]
+
+        U --> Q --> L
+        L -->|Yes| T --> P
+        L -->|No| P
+
+        S["Query Embedding<br/>Multilingual E5-base"]
+        CS["Cosine Similarity<br/>NumPy"]
+        BM["Keyword Search<br/>BM25"]
+        ST["Top 20 Semantic Candidates"]
+        BT["Top 20 Keyword Candidates"]
+
+        P --> S --> CS --> ST
+        P --> BM --> BT
+
+        RRF["Reciprocal Rank Fusion<br/>Top 20 Hybrid Candidates"]
+        RR["Cross-Encoder Reranking<br/>ms-marco-MiniLM-L6-v2"]
+        TK["Final Top 5 Chunks"]
+        RG{"Relevance Gate<br/>Maximum Score >= Threshold"}
+        CT["Context Construction<br/>Chunk Texts and Source Metadata"]
+        AB["Insufficient Information"]
+
+        ST --> RRF
+        BT --> RRF
+        RRF --> RR --> TK --> RG
+        RG -->|Pass| CT
+        RG -->|Fail| AB
+    end
+
+    E --> CS
+    F --> BM
+    F -.-> CT
+
+    subgraph GENERATION["3. Answer Generation Pipeline"]
+        OQ["Original User Question"]
+        SP["System Instructions"]
+        PR["Augmented Prompt"]
+        API["Google Gemini API<br/>Gemini 3.1 Flash-Lite"]
+        GR["Generated Response"]
+        IC{"Insufficient Context?"}
+        CV{"Citation IDs Valid?"}
+        AN["Grounded Answer with Citations"]
+        ER["Citation Error"]
+
+        OQ --> PR
+        SP --> PR
+        PR --> API --> GR --> IC
+        IC -->|No| CV
+        CV -->|Yes| AN
+        CV -->|No| ER
+    end
+
+    Q -.-> OQ
+    CT --> PR
+    IC -->|Yes| AB
+
+    UI["Streamlit User Interface<br/>Answer - Sources - Chat History"]
+
+    AN --> UI
+    AB --> UI
+    ER --> UI
+
+    subgraph EVALUATION["4. Evaluation and Testing"]
+        DS["Evaluation Dataset<br/>70 Questions"]
+        DEV["Development Set<br/>28 Questions"]
+        TEST["Test Set<br/>42 Questions"]
+        CE["Component Evaluation<br/>Embeddings - Translation - Retrieval<br/>Threshold - LLM Selection"]
+        EE["End-to-End Evaluation<br/>With RAG vs. Without RAG"]
+        MET["Correctness: 89.02%<br/>Relevance: 96.34%<br/>Strict Accuracy: 80.95%"]
+
+        DS --> DEV --> CE
+        DS --> TEST --> EE --> MET
+    end
+
+    classDef offline fill:#E8EDF5,stroke:#64748B,color:#172033
+    classDef retrieval fill:#DBEAFE,stroke:#2563EB,color:#172033
+    classDef generation fill:#EDE9FE,stroke:#7C3AED,color:#172033
+    classDef decision fill:#FEF3C7,stroke:#D97706,color:#172033
+    classDef success fill:#DCFCE7,stroke:#16A34A,color:#172033
+    classDef failure fill:#FEE2E2,stroke:#DC2626,color:#172033
+    classDef evaluation fill:#F1F5F9,stroke:#64748B,color:#172033
+
+    class A,B,C,D,E,F offline
+    class U,Q,T,P,S,CS,BM,ST,BT,RRF,RR,TK,CT retrieval
+    class OQ,SP,PR,API,GR generation
+    class L,RG,IC,CV decision
+    class AN,UI success
+    class AB,ER failure
+    class DS,DEV,TEST,CE,EE,MET evaluation
 ```
 
-Translation failures and API errors are handled separately by the RAG pipeline.
+### 1. Offline Pipeline
+
+The offline pipeline prepares the university knowledge base before user interaction.
+
+- Collect 26 university PDF documents containing 121 pages.
+- Extract and preprocess document content using PyMuPDF.
+- Preserve document identifiers, page numbers, and source metadata.
+- Divide the documents into 202 overlapping chunks.
+- Generate 768-dimensional embeddings using `intfloat/multilingual-e5-base`.
+- Store normalized embeddings in a FAISS index.
+
+This pipeline is executed in advance and does not need to run for every user query.
+
+### 2. Online Retrieval Pipeline
+
+When a user submits a question through the Streamlit interface:
+
+1. Arabic questions are translated into English using the Gemini API, while English questions bypass translation.
+2. The processed query is converted into a 768-dimensional embedding.
+3. Semantic search calculates cosine similarity between the query embedding and all stored chunk embeddings using NumPy.
+4. BM25 performs keyword-based retrieval.
+5. Reciprocal Rank Fusion (RRF) combines the top 20 candidates from each retrieval method.
+6. A cross-encoder reranks the top 20 hybrid candidates and selects the final five chunks.
+7. A relevance gate determines whether sufficient evidence is available.
+8. Relevant chunks and their source metadata are combined into the context.
+
+If the relevance gate fails, the system returns an insufficient-information response.
+
+### 3. Answer Generation Pipeline
+
+The generation pipeline integrates Gemini 3.1 Flash-Lite through the Google Gemini API using the `google-genai` Python SDK.
+
+The LLM receives:
+
+- The original user question.
+- The retrieved context.
+- System instructions.
+
+The system instructions require the model to answer using the provided context, preserve the user's language, include supporting citations, and abstain when the available information is insufficient.
+
+Generated citation IDs are validated against the retrieved context before the final answer is displayed.
+
+### 4. Evaluation and Testing
+
+Evaluation is performed separately from the runtime pipeline.
+
+The evaluation dataset contains 70 questions:
+
+- **28 development questions:** Used for model selection, retrieval experiments, and parameter selection.
+- **42 test questions:** Used for the final comparison with and without RAG.
+
+| Metric | With RAG | Without RAG |
+|---|---:|---:|
+| Correctness | 89.02% | 44.05% |
+| Response Relevance | 96.34% | 76.19% |
+| Strict Accuracy | 80.95% | 26.19% |
+| False Abstentions | 1 | 9 |
+| Average Latency | 6.22 s | 9.63 s |
+
+The original repository also passed 573 automated tests.
+
+### Implementation Notes
+
+- FAISS is used for vector storage and reconstruction.
+- Cosine similarity and Top-K semantic ranking are explicitly implemented using NumPy.
+- The production relevance threshold is -5, while the final evaluation uses -8.
+- Citation validation verifies source identifiers, not full semantic entailment.
+- Conversation history is maintained in the user interface but is not used as retrieval context.
+- The final answer-quality evaluation uses AI-assisted review.
+
+### Technology Stack
+
+| Component | Technology |
+|---|---|
+| Programming Language | Python |
+| PDF Processing | PyMuPDF |
+| OCR Experiments | Tesseract OCR |
+| Embedding Model | Multilingual E5-base |
+| Embedding Library | Sentence Transformers |
+| Vector Storage | FAISS |
+| Cosine Similarity | NumPy |
+| Keyword Retrieval | BM25 |
+| Hybrid Retrieval | Reciprocal Rank Fusion |
+| Reranking | Cross-Encoder MiniLM |
+| Pretrained LLM | Gemini 3.1 Flash-Lite |
+| LLM Integration | Google Gemini API |
+| Python SDK | google-genai |
+| User Interface | Streamlit |
+| Automated Testing | Pytest |
+| Version Control | Git and GitHub |
+| Deployment | Streamlit Community Cloud |
+
 
 ## 4. Technology Stack
 
