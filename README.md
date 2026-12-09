@@ -31,7 +31,11 @@ Watch UniGuide-AI in action, showcasing bilingual question
 answering, source-grounded responses, and an interactive
 university assistant interface.
 
-https://github.com/user-attachments/assets/9d3819a4-414b-4d7d-a3be-5e1c51cc9f65
+
+
+https://github.com/user-attachments/assets/76c67edd-d8be-4eb3-930e-3f58982ee433
+
+
 
 ## 1. Problem Statement
 
@@ -242,28 +246,6 @@ The original repository also passed 573 automated tests.
 - Citation validation verifies source identifiers, not full semantic entailment.
 - Conversation history is maintained in the user interface but is not used as retrieval context.
 - The final answer-quality evaluation uses AI-assisted review.
-
-### Technology Stack
-
-| Component | Technology |
-|---|---|
-| Programming Language | Python |
-| PDF Processing | PyMuPDF |
-| OCR Experiments | Tesseract OCR |
-| Embedding Model | Multilingual E5-base |
-| Embedding Library | Sentence Transformers |
-| Vector Storage | FAISS |
-| Cosine Similarity | NumPy |
-| Keyword Retrieval | BM25 |
-| Hybrid Retrieval | Reciprocal Rank Fusion |
-| Reranking | Cross-Encoder MiniLM |
-| Pretrained LLM | Gemini 3.1 Flash-Lite |
-| LLM Integration | Google Gemini API |
-| Python SDK | google-genai |
-| User Interface | Streamlit |
-| Automated Testing | Pytest |
-| Version Control | Git and GitHub |
-| Deployment | Streamlit Community Cloud |
 
 
 ## 4. Technology Stack
